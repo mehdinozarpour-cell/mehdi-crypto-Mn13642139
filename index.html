@@ -56,7 +56,9 @@ const SOURCES={
 const used={},KF='https://api-futures.kucoin.com/api/v1/contracts/',CF='https://api.coinex.com/v2/futures/',XF='https://fapi.xt.com/future/market/v1/public/';
 const DERIV={
   Binance:async s=>{const [p,h]=await Promise.all([get(`${FUT}/fapi/v1/premiumIndex?symbol=${s}USDT`),get(`${FUT}/futures/data/openInterestHist?symbol=${s}USDT&period=1d&limit=8`)]);return {rate:+p.lastFundingRate,oi:+h.at(-1).sumOpenInterest,past:+h[0].sumOpenInterest}},
-  KuCoin:async s=>{const m=(s==='BTC'?'XBT':s)+'USDTM';const c=(await get(KF+m)).data;const h=(await get(`https://api.kucoin.com/api/ua/v1/market/open-interest?symbol=${m}&interval=1day&pageSize=8`)).data.sort((x,y)=>x.ts-y.ts);return {rate:+c.fundingFeeRate,oi:+h.at(-1).openInterest,past:+h.at(-8).openInterest}},
+  KuCoin:async s=>{const m=(s==='BTC'?'XBT':s)+'USDTM';const c=(await get(KF+m)).data;const h=(await get(`https://api.kucoin.com/api/ua/v1/market/open-interest?symbol=${m}&interval=1day&pageSize=8`)).data.sort((x,y)=>x.ts-y.ts);const last=h.at(-1),old=h.find(x=>Math.abs((last.ts-x.ts)/864e5-7)<0.5);
+    console.log(`KuCoin OI ${s} (${h.length}): `+h.slice(-9).map(x=>new Date(+x.ts).toISOString().slice(5,16)+'='+x.openInterest).join(' | ')+` | now=${c.openInterest}`);
+    return {rate:+c.fundingFeeRate,oi:+last.openInterest,past:old?+old.openInterest:null}},
   CoinEx:async s=>({rate:+(await get(`${CF}funding-rate?market=${s}USDT`)).data[0].latest_funding_rate,oi:+(await get(`${CF}ticker?market=${s}USDT`)).data[0].open_interest_volume}),
   XT:async s=>{const q=`?symbol=${s.toLowerCase()}_usdt`;return {rate:+(await get(XF+'q/funding-rate'+q)).result.fundingRate,oi:+(await get(XF+'contract/open-interest'+q)).result.openInterest}}
 };
@@ -86,7 +88,7 @@ async function bundle(s){
     try{
       const [d,w,f]=await Promise.all([klines(name,s,'1d',500),klines(name,s,'1w',100),full?derivatives(name,s):{ok:null,text:'داده مشتقات در دسترس نیست'}]);
       used[s]=name;f.text=`${name}: ${f.text}`;return [d,w,f];
-    }catch(e){}
+    }catch(e){console.log(`${s} ${name} رد شد: ${e.message}`)}
   }
   throw new Error('هیچ صرافی پاسخ نداد');
 }
