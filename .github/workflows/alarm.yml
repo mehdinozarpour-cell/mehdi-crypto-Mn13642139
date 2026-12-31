@@ -16,4 +16,4 @@ jobs:
       - run: node monitor.js
         env:
           TOPIC: ${{ secrets.TOPIC }}
-          MIN: '5'
+          MIN: '2'
