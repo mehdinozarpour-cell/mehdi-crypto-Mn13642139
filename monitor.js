@@ -18,8 +18,17 @@ const url='https://ntfy.sh/'+process.env.TOPIC;
       console.log(s,count,state[s].rows[6][2]);
       const tag=`${s}-${new Date().toISOString().slice(0,10)}`;
       if(all&&!old.includes(tag)){
-        const r=await fetch(url,{method:'POST',headers:{Title:tag,Priority:'high'},body:`${COINS[s]}: ${count} معیار از ۸ برقرار است`});
+        const r=await fetch(url,{method:'POST',headers:{Title:tag,Priority:'high'},body:`${COINS[s]}: ${count} معیار از ۸\n`+state[s].rows.map(x=>(x[1]===true?'✅ ':x[1]===null?'❔ ':'❌ ')+x[0]).join('\n')});
         if(!r.ok)throw new Error('ntfy '+r.status);
+      }
+      // اعلان‌های جدا برای خط روند و واگرایی
+      for(const g of state[s].signals){
+        const k=`sig-${s}-${g.key}`;
+        if(db[k])continue;
+        const r=await fetch(url,{method:'POST',headers:{Title:`${s} signal`,Priority:'high'},body:`${COINS[s]}: ${g.msg}`});
+        if(!r.ok)throw new Error('ntfy '+r.status);
+        localStorage.setItem(k,1);
+        console.log('sent',k);
       }
     }catch(e){failed++;console.error(s,e.message)}
   }

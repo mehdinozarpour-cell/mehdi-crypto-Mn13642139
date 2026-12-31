@@ -33,7 +33,9 @@ small,#status{color:var(--mut)}
 </nav>
 <div id="status">در حال دریافت داده…</div>
 <div id="chart"></div>
-<small>خط نارنجی EMA50، خط بنفش SMA200</small>
+<div id="rsi" style="height:160px;direction:ltr;margin-top:6px"></div>
+<small>نارنجی EMA50، بنفش SMA200، آبی خط روند، قرمز/سبز واگرایی RSI (نمودار پایین RSI)</small>
+<p id="sig"></p>
 <p id="score"></p>
 <ul id="list"></ul>
 <div id="log"></div>
@@ -99,6 +101,28 @@ function rsi(c,n=14){let g=0,l=0;return c.map((v,i)=>{if(!i)return 50;const d=v-
 function pivots(d,key,sign,w=5){const out=[];for(let i=w;i<d.length-w;i++){if(d.slice(i-w,i+w+1).every(x=>sign*x[key]<=sign*d[i][key]))out.push(i)}return out}
 
 
+function signals(d){
+  const n=d.length-1,R=rsi(d.map(x=>x.close)),out={lines:[],divs:[],alerts:[]};
+  for(const [key,sign,name] of [['low',-1,'شکست خط روند صعودی به پایین (تغییر روند نزولی)'],['high',1,'شکست خط روند نزولی به بالا (تغییر روند صعودی)']]){
+    const P=pivots(d,key,sign);if(P.length<2)continue;
+    const [a,b]=P.slice(-2),pa=d[a][key],pb=d[b][key],at=i=>pa+(pb-pa)*(i-a)/(b-a);
+    // خط حمایت صعودی یا خط مقاومت نزولی
+    if(sign*(pa-pb)>0){
+      out.lines.push([{time:d[a].time,value:pa},{time:d[n].time,value:at(n)}]);
+      const out_=i=>sign*(d[i].close-at(i))>0;
+      // تأیید: دو کندل روزانه پشت سر هم بسته‌شده آن طرف خط
+      if(out_(n)&&out_(n-1)&&!(out_(n-2)&&out_(n-3)))out.alerts.push({key:`trend-${key}-${d[a].time}-${d[b].time}`,msg:name});
+    }
+    // واگرایی معمولی بین دو سقف یا دو کف آخر
+    if(sign*(pb-pa)>0&&sign*(R[b]-R[a])<0&&b-a<=60){
+      const msg=sign>0?'واگرایی منفی RSI (هشدار ریزش)':'واگرایی مثبت RSI (احتمال برگشت صعودی)';
+      out.divs.push({a,b,key,sign});
+      if(n-b<=7)out.alerts.push({key:`div-${key}-${d[b].time}`,msg});
+    }
+  }
+  return out;
+}
+
 function check(d,w,f){
   const c=d.map(x=>x.close),n=c.length-1,price=c[n];
   const H=pivots(d,'high',1),L=pivots(d,'low',-1);
@@ -142,7 +166,7 @@ async function scan(s){
   const rows=check(cd,cw,f);
   rows.push(['آنچین',chain.ok,chain.text]);
   const count=rows.filter(x=>x[1]===true).length,all=count>=+$('min').value;
-  state[s]={rows,all,count};
+  state[s]={rows,all,count,signals:signals(cd).alerts};
   if(all&&armed)alarm(s,cd.at(-1).time,count);
 }
 
@@ -171,12 +195,15 @@ function render(){
 }
 
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-let chart,candles,l50,l200;
+let chart,candles,l50,l200,rchart,rline,extra=[];
 if(window.LightweightCharts){
   chart=LightweightCharts.createChart($('chart'),{autoSize:true,layout:{background:{color:css('--card')},textColor:css('--ink')},grid:{vertLines:{color:css('--line')},horzLines:{color:css('--line')}}});
   candles=chart.addCandlestickSeries({upColor:css('--up'),downColor:css('--down'),wickUpColor:css('--up'),wickDownColor:css('--down'),borderVisible:false});
   const line=color=>chart.addLineSeries({color,lineWidth:2,priceLineVisible:false});
   l50=line('#e08a1e');l200=line('#8b6fd6');
+  rchart=LightweightCharts.createChart($('rsi'),{autoSize:true,layout:{background:{color:css('--card')},textColor:css('--ink')},grid:{vertLines:{color:css('--line')},horzLines:{color:css('--line')}}});
+  rline=rchart.addLineSeries({color:'#4a90d9',lineWidth:1});
+  chart.timeScale().subscribeVisibleLogicalRangeChange(g=>{if(g)rchart.timeScale().setVisibleLogicalRange(g)});
 }
 
 async function draw(){
@@ -188,6 +215,13 @@ async function draw(){
     $('status').textContent=`${COINS[s]}: ${d.at(-1).close} دلار (${used[s]}) — ${new Date().toLocaleTimeString('fa-IR')}`;
     if(!chart)return;
     const c=d.map(x=>x.close),pts=a=>a.map((v,i)=>v===null?null:{time:d[i].time,value:v}).filter(Boolean);
+    const closed=d.filter(x=>x.end<Date.now()),g=signals(closed),R=rsi(c);
+    extra.forEach(([ch,se])=>ch.removeSeries(se));extra=[];
+    const add=(ch,color,data)=>{const se=ch.addLineSeries({color,lineWidth:2,priceLineVisible:false,lastValueVisible:false});se.setData(data);extra.push([ch,se])};
+    g.lines.forEach(p=>add(chart,'#2f80ed',p));
+    g.divs.forEach(v=>{const col=v.sign>0?css('--down'):css('--up'),p=(y)=>[v.a,v.b].map(i=>({time:d[i].time,value:y(i)}));add(chart,col,p(i=>d[i][v.key]));add(rchart,col,p(i=>R[i]))});
+    rline.setData(d.map((x,i)=>({time:x.time,value:R[i]})));
+    $('sig').textContent=g.alerts.map(a=>a.msg).join(' | ');
     candles.setData(d);l50.setData(pts(ema(c,50)));l200.setData(pts(sma(c,200)));
     if(fitted!==s){chart.timeScale().setVisibleLogicalRange({from:d.length-150,to:d.length+3});fitted=s}
   }catch(e){$('status').textContent='اتصال به صرافی‌ها برقرار نشد. اینترنت یا VPN را بررسی کنید.'}
