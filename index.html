@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دیده‌بان روند روزانه</title>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#14232e;--mut:#5d707d;--line:#d3dde2;--up:#087f6b;--down:#c23b53}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10202b;--card:#172b38;--ink:#e6eef2;--mut:#94a9b6;--line:#29414f;--up:#35c9a9;--down:#f2708a}}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:15px/1.7 Tahoma,sans-serif}
+main{max-width:960px;margin:auto}
+h1{font-size:20px;margin:0 0 8px}
+select{font:inherit}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+button.on{border-color:var(--ink);font-weight:bold}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+#chart{height:380px;background:var(--card);direction:ltr}
+li{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+ul{list-style:none;padding:0}
+.y{color:var(--up)}.n{color:var(--down)}
+small,#status{color:var(--mut)}
+#score{font-size:18px;font-weight:bold}
+</style>
+</head>
+<body>
+<main>
+<h1>دیده‌بان روند روزانه</h1>
+<nav id="tabs"></nav>
+<nav>
+<button id="arm">فعال کردن هشدار</button>
+<label>هشدار با حداقل <select id="min"><option>5</option><option>6</option><option>7</option><option>8</option></select> معیار از ۸</label>
+</nav>
+<div id="status">در حال دریافت داده…</div>
+<div id="chart"></div>
+<small>خط نارنجی EMA50، خط بنفش SMA200</small>
+<p id="score"></p>
+<ul id="list"></ul>
+<div id="log"></div>
+<p><small>معیارها فقط با کندل‌های بسته‌شده سنجیده می‌شوند. هشدار تا وقتی این صفحه باز است کار می‌کند. این ابزار توصیه مالی نیست.</small></p>
+</main>
+<script>
+const COINS={BTC:'بیت کوین',ETH:'اتریوم',SOL:'سولانا',ZEC:'زدکش'};
+const SPOT='https://data-api.binance.vision/api/v3/klines',FUT='https://fapi.binance.com';
+const $=id=>document.getElementById(id);
+let cur='BTC',armed=false,audio,fitted='';
+const state={};
+const get=async u=>{const r=await fetch(u,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error(r.status);return r.json()};
+const row=(t,o,h,l,c,v)=>({time:+t,open:+o,high:+h,low:+l,close:+c,vol:+v});
+const SOURCES={
+  Binance:async(s,i,n)=>(await get(`${SPOT}?symbol=${s}USDT&interval=${i}&limit=${n}`)).map(k=>row(k[0]/1000,k[1],k[2],k[3],k[4],k[5])),
+  KuCoin:async(s,i,n)=>{const now=Math.floor(Date.now()/1000),len=i==='1d'?86400:604800;return (await get(`https://api.kucoin.com/api/v1/market/candles?type=${i==='1d'?'1day':'1week'}&symbol=${s}-USDT&startAt=${now-n*len}&endAt=${now}`)).data.map(k=>row(k[0],k[1],k[3],k[4],k[2],k[5]))},
+  CoinEx:async(s,i,n)=>(await get(`https://api.coinex.com/v2/spot/kline?market=${s}USDT&period=${i==='1d'?'1day':'1week'}&limit=${n}`)).data.map(k=>row(k.created_at/1000,k.open,k.high,k.low,k.close,k.volume)),
+  XT:async(s,i,n)=>(await get(`https://sapi.xt.com/v4/public/kline?symbol=${s.toLowerCase()}_usdt&interval=${i}&limit=${n}`)).result.map(k=>row(k.t/1000,k.o,k.h,k.l,k.c,k.q))
+};
+const used={},KF='https://api-futures.kucoin.com/api/v1/contracts/',CF='https://api.coinex.com/v2/futures/',XF='https://fapi.xt.com/future/market/v1/public/';
+const DERIV={
+  Binance:async s=>{const [p,h]=await Promise.all([get(`${FUT}/fapi/v1/premiumIndex?symbol=${s}USDT`),get(`${FUT}/futures/data/openInterestHist?symbol=${s}USDT&period=1d&limit=8`)]);return {rate:+p.lastFundingRate,oi:+h.at(-1).sumOpenInterest,past:+h[0].sumOpenInterest}},
+  KuCoin:async s=>{const m=(s==='BTC'?'XBT':s)+'USDTM';const c=(await get(KF+m)).data;const h=(await get(`https://api.kucoin.com/api/ua/v1/market/open-interest?symbol=${m}&interval=1day&pageSize=8`)).data.sort((x,y)=>x.ts-y.ts);return {rate:+c.fundingFeeRate,oi:+h.at(-1).openInterest,past:+h.at(-8).openInterest}},
+  CoinEx:async s=>({rate:+(await get(`${CF}funding-rate?market=${s}USDT`)).data[0].latest_funding_rate,oi:+(await get(`${CF}ticker?market=${s}USDT`)).data[0].open_interest_volume}),
+  XT:async s=>{const q=`?symbol=${s.toLowerCase()}_usdt`;return {rate:+(await get(XF+'q/funding-rate'+q)).result.fundingRate,oi:+(await get(XF+'contract/open-interest'+q)).result.openInterest}}
+};
+// برای صرافی‌هایی که تاریخچه OI نمی‌دهند، خودمان روزی یک نمونه ذخیره می‌کنیم
+function pastOI(key,oi){
+  let h={};try{h=JSON.parse(localStorage.getItem(key))||{}}catch(e){}
+  const day=Math.floor(Date.now()/864e5);h[day]=oi;
+  for(const k in h)if(k<day-8)delete h[k];
+  try{localStorage.setItem(key,JSON.stringify(h))}catch(e){}
+  return h[day-7];
+}
+async function klines(name,s,i,n){
+  const d=(await SOURCES[name](s,i,n)).sort((x,y)=>x.time-y.time);
+  if(d.length<(i==='1d'?211:22))throw new Error('داده ناقص');
+  const len=(i==='1d'?1:7)*864e5;d.forEach(x=>x.end=x.time*1000+len-1);
+  return d;
+}
+async function derivatives(name,s){
+  const x=await DERIV[name](s);
+  if(!Number.isFinite(x.rate)||!(x.oi>0))throw new Error('داده مشتقات ناقص');
+  const past=x.past??pastOI(`oi-${name}-${s}`,x.oi),rate=x.rate*100,ch=past?(x.oi/past-1)*100:null;
+  return {ok:rate>0.05||ch>15?false:ch===null?null:true,text:`فاندینگ ${rate.toFixed(3)}٪، ${ch===null?'تاریخچه OI هنوز ۷ روز نشده':'تغییر OI هفت‌روزه '+ch.toFixed(1)+'٪'}`};
+}
+// همه داده‌ها از یک صرافی؛ اگر یکی قطع بود کل مجموعه از صرافی بعدی
+async function bundle(s){
+  for(const full of [true,false])for(const name in SOURCES){
+    try{
+      const [d,w,f]=await Promise.all([klines(name,s,'1d',500),klines(name,s,'1w',100),full?derivatives(name,s):{ok:null,text:'داده مشتقات در دسترس نیست'}]);
+      used[s]=name;f.text=`${name}: ${f.text}`;return [d,w,f];
+    }catch(e){}
+  }
+  throw new Error('هیچ صرافی پاسخ نداد');
+}
+
+function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
+function sma(a,n){return a.map((_,i)=>i<n-1?null:a.slice(i-n+1,i+1).reduce((x,y)=>x+y)/n)}
+function rsi(c,n=14){let g=0,l=0;return c.map((v,i)=>{if(!i)return 50;const d=v-c[i-1],m=Math.min(i,n);g+=(Math.max(d,0)-g)/m;l+=(Math.max(-d,0)-l)/m;return l?100-100/(1+g/l):100})}
+function pivots(d,key,sign,w=5){const out=[];for(let i=w;i<d.length-w;i++){if(d.slice(i-w,i+w+1).every(x=>sign*x[key]<=sign*d[i][key]))out.push(i)}return out}
+
+
+function check(d,w,f){
+  const c=d.map(x=>x.close),n=c.length-1,price=c[n];
+  const H=pivots(d,'high',1),L=pivots(d,'low',-1);
+  const [h1,h2]=H.slice(-2),[l1,l2]=L.slice(-2);
+  const e50=ema(c,50),s200=sma(c,200),r=rsi(c);
+  const e12=ema(c,12),e26=ema(c,26),macd=e12[n]-e26[n];
+  let uv=0,un=0,dv=0,dn=0;
+  d.slice(-20).forEach(x=>{if(x.close>=x.open){uv+=x.vol;un++}else{dv+=x.vol;dn++}});
+  const diverge=d[h2].high>d[h1].high&&r[h2]<r[h1];
+  const wc=w.map(x=>x.close),we=ema(wc,20);
+  return [
+    ['ساختار HH و HL',d[h2].high>d[h1].high&&d[l2].low>d[l1].low&&price>d[l2].low,`آخرین کف مهم: ${d[l2].low}`],
+    ['میانگین‌های متحرک',price>e50[n]&&e50[n]>s200[n]&&e50[n]>e50[n-5]&&s200[n]>s200[n-5],'قیمت بالای EMA50 و SMA200، هر دو صعودی'],
+    ['شکست و حفظ مقاومت',price>d[h1].high,`مقاومت قبلی: ${d[h1].high}`],
+    ['حجم',uv/(un||1)>dv/(dn||1),'میانگین حجم روزهای صعودی بیشتر (۲۰ روز)'],
+    ['مومنتوم',r[n]>50&&macd>0&&!diverge,`RSI ${r[n].toFixed(0)}، MACD ${macd>0?'مثبت':'منفی'}${diverge?'، واگرایی منفی':''}`],
+    ['تایم هفتگی',wc.at(-1)>we.at(-1)&&we.at(-1)>we.at(-2),'بالای EMA20 هفتگیِ صعودی'],
+    ['مشتقات',f.ok,f.text]
+  ];
+}
+
+const CM='https://community-api.coinmetrics.io/v4/timeseries/asset-metrics',cache={};
+async function metric(s,m){
+  const from=new Date(Date.now()-100*864e5).toISOString().slice(0,10);
+  try{const j=await get(`${CM}?assets=${s.toLowerCase()}&metrics=${m}&frequency=1d&start_time=${from}&page_size=200`);return j.data.filter(x=>x[m]!=null).map(x=>+x[m])}catch(e){return []}
+}
+async function onchain(s){
+  if(cache[s]&&Date.now()-cache[s].at<36e5)return cache[s].v;
+  const a=await metric(s,'AdrActCnt'),m=await metric(s,'CapMVRVCur');
+  if(a.length<90)return {ok:null,text:'داده آنچین رایگان در دسترس نیست'};
+  const avg=x=>x.reduce((p,q)=>p+q,0)/x.length,ch=(avg(a.slice(-30))/avg(a.slice(-90,-30))-1)*100,mv=m.at(-1);
+  const v={ok:ch>0&&!(mv>3),text:`تغییر آدرس‌های فعال ${ch.toFixed(1)}٪${mv?`، MVRV ${mv.toFixed(2)}`:'، MVRV نامشخص'}`};
+  cache[s]={at:Date.now(),v};return v;
+}
+
+async function scan(s){
+  const [d,w,f]=await bundle(s);
+  const chain=await onchain(s);
+  const now=Date.now(),cd=d.filter(x=>x.end<now),cw=w.filter(x=>x.end<now);
+  if(cd.length<210||cw.length<21)throw new Error('داده کافی نیست');
+  const rows=check(cd,cw,f);
+  rows.push(['آنچین',chain.ok,chain.text]);
+  const count=rows.filter(x=>x[1]===true).length,all=count>=+$('min').value;
+  state[s]={rows,all,count};
+  if(all&&armed)alarm(s,cd.at(-1).time,count);
+}
+
+function alarm(s,day,count){
+  const key=`alarm-${s}-${day}`;
+  try{if(localStorage.getItem(key))return;localStorage.setItem(key,1)}catch(e){}
+  const msg=`${COINS[s]}: ${count} معیار از ۸ برقرار است`;
+  if(navigator.vibrate)navigator.vibrate([400,200,400,200,400]);
+  for(let i=0;i<6;i++){const o=audio.createOscillator();o.frequency.value=i%2?660:990;o.connect(audio.destination);o.start(audio.currentTime+i*.3);o.stop(audio.currentTime+i*.3+.2)}
+  if(window.Notification&&Notification.permission==='granted'){if(navigator.serviceWorker)navigator.serviceWorker.ready.then(g=>g.showNotification(msg)).catch(()=>{});}
+  const p=document.createElement('p');p.className='y';p.textContent=`${new Date().toLocaleString('fa-IR')} — ${msg}`;$('log').prepend(p);
+}
+
+function render(){
+  $('tabs').innerHTML='';
+  for(const s in COINS){
+    const b=document.createElement('button'),st=state[s];
+    b.textContent=COINS[s]+(st?` ${st.rows.filter(x=>x[1]).length}/۸`:'');
+    b.className=s===cur?'on':'';
+    b.onclick=()=>{cur=s;render();draw()};
+    $('tabs').append(b);
+  }
+  const st=state[cur];
+  $('score').textContent=st?(`${st.count} از ۸ برقرار، ${st.all?'به آستانه هشدار رسید':'زیر آستانه هشدار'}`):'';
+  $('list').innerHTML=st?st.rows.map(([t,ok,info])=>`<li><span>${t}<br><small>${info}</small></span><b class="${ok?'y':'n'}">${ok===null?'نامشخص':ok?'برقرار':'برقرار نیست'}</b></li>`).join(''):'';
+}
+
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let chart,candles,l50,l200;
+if(window.LightweightCharts){
+  chart=LightweightCharts.createChart($('chart'),{autoSize:true,layout:{background:{color:css('--card')},textColor:css('--ink')},grid:{vertLines:{color:css('--line')},horzLines:{color:css('--line')}}});
+  candles=chart.addCandlestickSeries({upColor:css('--up'),downColor:css('--down'),wickUpColor:css('--up'),wickDownColor:css('--down'),borderVisible:false});
+  const line=color=>chart.addLineSeries({color,lineWidth:2,priceLineVisible:false});
+  l50=line('#e08a1e');l200=line('#8b6fd6');
+}
+
+async function draw(){
+  const s=cur;
+  try{
+    if(!used[s])await bundle(s);
+    let d;try{d=await klines(used[s],s,'1d',500)}catch(e){await bundle(s);d=await klines(used[s],s,'1d',500)}
+    if(s!==cur)return;
+    $('status').textContent=`${COINS[s]}: ${d.at(-1).close} دلار (${used[s]}) — ${new Date().toLocaleTimeString('fa-IR')}`;
+    if(!chart)return;
+    const c=d.map(x=>x.close),pts=a=>a.map((v,i)=>v===null?null:{time:d[i].time,value:v}).filter(Boolean);
+    candles.setData(d);l50.setData(pts(ema(c,50)));l200.setData(pts(sma(c,200)));
+    if(fitted!==s){chart.timeScale().setVisibleLogicalRange({from:d.length-150,to:d.length+3});fitted=s}
+  }catch(e){$('status').textContent='اتصال به صرافی‌ها برقرار نشد. اینترنت یا VPN را بررسی کنید.'}
+}
+
+async function scanAll(){
+  await Promise.all(Object.keys(COINS).map(s=>scan(s).catch(()=>delete state[s])));
+  render();
+}
+
+$('arm').onclick=async()=>{
+  audio=audio||new AudioContext();await audio.resume();
+  armed=true;
+  if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});$('arm').textContent='هشدار فعال است';$('arm').className='on';
+  if(window.Notification)Notification.requestPermission();
+  scanAll();
+};
+$('min').onchange=scanAll;
+if(navigator.serviceWorker)navigator.serviceWorker.register('sw.js').catch(()=>{});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(armed&&navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});draw();scanAll()}});
+render();draw();scanAll();
+setInterval(draw,5000);setInterval(scanAll,60000);
+</script>
+</body>
+</html>
