@@ -35,7 +35,7 @@
         books[c] = await get(`get_book_summary_by_currency?currency=${c}&kind=option`);
       } catch (e) { console.log(c, e.message); }
     }
-    return ['BTC', 'ETH', 'SOL'].map((coin) => {
+    return ['BTC', 'ETH'].map((coin) => {
       const sources = coin === 'SOL' ? ['USDC'] : [coin, 'USDC'];
       if (sources.some((c) => !data[c] || !books[c])) return `${coin}: ❔ داده دریافت نشد`;
       const mine = (x) => x.instrument_name.startsWith(coin + '-') || x.instrument_name.startsWith(coin + '_USDC-');
@@ -80,7 +80,7 @@
 پوت ${fmt(putOI)} | کال ${fmt(callOI)}
 بیشترین پوت باز: ${top(due.P)}
 بیشترین کال باز: ${top(due.C)}`;
-    }).concat('ZEC: ❔ منبع داده اضافه نشده').join('\n\n');
+    }).join('\n\n');
   }
 
   if (typeof document !== 'undefined') {
