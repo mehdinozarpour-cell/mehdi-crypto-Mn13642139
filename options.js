@@ -43,7 +43,11 @@
       let usd = 0, putOI = 0, callOI = 0;
       const strikes = { buy: {}, sell: {} };
       const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 3)
-        .map(([k, n]) => `$${k} (${+n.toFixed(1)} ${coin})`).join('، ') || 'معامله‌ای نبود';
+        .map(([k, n], i) => `\n${i + 1}) قیمت $${k} ← ${+n.toFixed(1)} ${coin}${away(+k)}`).join('') || ' موردی نبود';
+      const latest = sources.flatMap((c) => data[c].list.filter(mine)).sort((a, b) => b.timestamp - a.timestamp)[0];
+      const price = latest && latest.index_price;
+      const away = (k) => price ? ` (${Math.abs((k / price - 1) * 100).toFixed(1)}٪ ${k < price ? 'پایین‌تر' : 'بالاتر'} از قیمت فعلی)` : '';
+      const due = { P: {}, C: {} };
       sources.forEach((c) => {
         data[c].list.filter(mine).forEach((t) => {
           v[t.instrument_name.slice(-1) + t.direction] += t.amount;
@@ -57,13 +61,15 @@
         books[c].filter(mine).forEach((b) => {
           const left = expiry(b.instrument_name) - Date.now();
           if (left > 0 && left <= 864e5) {
-            if (b.instrument_name.endsWith('-P')) putOI += b.open_interest;
+            const p = b.instrument_name.split('-'), k = p[2].replace('d', '.');
+            if (p[3] === 'P') putOI += b.open_interest;
             else callOI += b.open_interest;
+            if (b.open_interest > 0) due[p[3]][k] = (due[p[3]][k] || 0) + b.open_interest;
           }
         });
       });
       const partial = sources.some((c) => !data[c].complete) ? ' (ناقص)' : '';
-      return `${coin}${partial}
+      return `${coin}${partial}${price ? ' — قیمت فعلی $' + price : ''}
 ۲۴ ساعت گذشته:
 پوت خرید ${fmt(v.Pbuy)} | پوت فروش ${fmt(v.Psell)}
 کال خرید ${fmt(v.Cbuy)} | کال فروش ${fmt(v.Csell)}
@@ -71,7 +77,9 @@
 بیشترین قیمت اعمال پوت خرید: ${top(strikes.buy)}
 بیشترین قیمت اعمال پوت فروش: ${top(strikes.sell)}
 سررسید ۲۴ ساعت آینده:
-پوت ${fmt(putOI)} | کال ${fmt(callOI)}`;
+پوت ${fmt(putOI)} | کال ${fmt(callOI)}
+بیشترین پوت باز: ${top(due.P)}
+بیشترین کال باز: ${top(due.C)}`;
     }).concat('ZEC: ❔ منبع داده اضافه نشده').join('\n\n');
   }
 
