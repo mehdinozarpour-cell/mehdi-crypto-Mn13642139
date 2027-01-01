@@ -6,8 +6,26 @@ let tf=TF[6],shown='',series=[],busy=false;
 ['chart','rsi','sig'].forEach(i=>$(i).style.display='none');
 const nav=document.createElement('nav'),box=document.createElement('div'),info=document.createElement('p');
 box.style.cssText='height:420px;direction:ltr';
-$('chart').before(nav,box,info);
-const ch=LightweightCharts.createChart(box,{autoSize:true,timeScale:{timeVisible:true},layout:{background:{color:css('--card')},textColor:css('--ink')}});
+const panel=(title,h)=>{const t=document.createElement('small'),el=document.createElement('div');t.textContent=title;el.style.cssText=`height:${h}px;direction:ltr`;return [t,el]};
+const [rt,rbox]=panel('RSI 14 (آبی) و میانگین ۱۴ آن (نارنجی)',160),[mt,mbox]=panel('MACD 12,26,9: خط آبی، سیگنال نارنجی، ستون‌ها هیستوگرام',160);
+const key=document.createElement('small');key.textContent='EMA50 نارنجی، SMA100 سبزآبی، SMA200 بنفش';
+$('chart').before(nav,key,box,rt,rbox,mt,mbox,info);
+const opts={autoSize:true,timeScale:{timeVisible:true},rightPriceScale:{minimumWidth:80},layout:{background:{color:css('--card')},textColor:css('--ink')}};
+const ch=LightweightCharts.createChart(box,opts),rc=LightweightCharts.createChart(rbox,opts),mc=LightweightCharts.createChart(mbox,opts);
+const line=(c,color)=>c.addLineSeries({color,lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+const m50=line(ch,'#e08a1e'),m100=line(ch,'#17a2b8'),m200=line(ch,'#8b6fd6');
+const rl=line(rc,'#4a90d9'),rm=line(rc,'#e08a1e');
+const hist=mc.addHistogramSeries({priceLineVisible:false,lastValueVisible:false}),ml=line(mc,'#4a90d9'),msig=line(mc,'#e08a1e');
+const all=[ch,rc,mc];let syncing=false;
+all.forEach(a=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(!r||syncing)return;syncing=true;all.forEach(b=>{if(b!==a)b.timeScale().setVisibleLogicalRange(r)});syncing=false}));
+function indicators(d){
+  const c=d.map(x=>x.close),pts=(a,from=0)=>a.map((v,i)=>v===null||i<from?{time:d[i].time}:{time:d[i].time,value:v});
+  m50.setData(pts(ema(c,50),49));m100.setData(pts(sma(c,100)));m200.setData(pts(sma(c,200)));
+  const R=rsi(c);rl.setData(pts(R,14));rm.setData(pts(sma(R,14),27));
+  const e12=ema(c,12),e26=ema(c,26),M=c.map((_,i)=>e12[i]-e26[i]),S=ema(M,9);
+  ml.setData(pts(M,25));msig.setData(pts(S,33));
+  hist.setData(d.map((x,i)=>i<33?{time:x.time}:{time:x.time,value:M[i]-S[i],color:M[i]>=S[i]?css('--up'):css('--down')}));
+}
 const candles=ch.addCandlestickSeries({upColor:css('--up'),downColor:css('--down'),borderVisible:false,wickUpColor:css('--up'),wickDownColor:css('--down')});
 TF.forEach(t=>{const b=document.createElement('button');b.textContent=t[0];b.onclick=()=>{tf=t;load()};nav.append(b)});
 async function fetchData(s,t){
@@ -35,7 +53,7 @@ async function load(){
     const g=signals(d.slice(0,-1));
     series.forEach(x=>ch.removeSeries(x));
     series=g.lines.map(p=>{const l=ch.addLineSeries({color:'#2f80ed',lineWidth:2,priceLineVisible:false,lastValueVisible:false});l.setData(p);return l});
-    candles.setData(d);
+    candles.setData(d);indicators(d);
     info.textContent=`${COINS[s]} ${t[0]}: `+(g.alerts.map(a=>a.msg).join(' | ')||(g.lines.length?'بدون شکست':'خط روند معتبری پیدا نشد'));
     if(shown!==s+t[1]){ch.timeScale().setVisibleLogicalRange({from:d.length-150,to:d.length+3});if(d.length<150)ch.timeScale().fitContent();shown=s+t[1]}
   }catch(e){info.textContent='داده دریافت نشد'}
