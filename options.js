@@ -94,9 +94,13 @@
     const text = await report();
     console.log(text);
     if (!process.env.NTFY_TOPIC) throw new Error('NTFY_TOPIC تنظیم نشده');
-    const r = await fetch('https://ntfy.sh/' + process.env.NTFY_TOPIC, {
-      method: 'POST', headers: { Title: 'Options 24h' }, body: text,
-    });
-    if (!r.ok) throw new Error('ntfy ' + r.status);
+    // هر ارز یک پیام، تا از سقف اندازه ntfy بیشتر نشود
+    for (const part of text.split('\n\n')) {
+      const r = await fetch('https://ntfy.sh/' + process.env.NTFY_TOPIC.trim(), {
+        method: 'POST', headers: { Title: 'Options ' + part.split(/\s/)[0].replace(':', '') }, body: part,
+      });
+      console.log('ntfy', r.status);
+      if (!r.ok) throw new Error('ntfy ' + r.status);
+    }
   }
 })().catch((e) => { console.error(e); if (typeof process !== 'undefined') process.exitCode = 1; });
