@@ -1,0 +1,84 @@
+// آمار آپشن Deribit: در مرورگر بالای صفحه، در GitHub Actions اعلان ntfy
+(async () => {
+  const API = 'https://www.deribit.com/api/v2/public/';
+  const get = async (path) => {
+    const r = await fetch(API + path);
+    if (!r.ok) throw new Error('Deribit ' + r.status);
+    return (await r.json()).result;
+  };
+  const fmt = (n) => Math.round(n).toLocaleString('en-US');
+  const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+  const expiry = (name) => {
+    const m = name.split('-')[1].match(/^(\d+)([A-Z]{3})(\d+)$/);
+    return Date.UTC(2000 + +m[3], MONTHS.indexOf(m[2]), +m[1], 8);
+  };
+
+  async function trades(currency) {
+    const start = Date.now() - 864e5;
+    let end = Date.now(), complete = false;
+    const all = new Map();
+    for (let i = 0; i < 60; i++) {
+      const res = await get(`get_last_trades_by_currency_and_time?currency=${currency}&kind=option&start_timestamp=${start}&end_timestamp=${end}&count=1000&sorting=desc`);
+      const before = all.size;
+      res.trades.forEach((t) => all.set(t.trade_id, t));
+      if (!res.has_more || all.size === before) { complete = !res.has_more; break; }
+      end = res.trades[res.trades.length - 1].timestamp;
+    }
+    return { list: [...all.values()], complete };
+  }
+
+  async function report() {
+    const data = {}, books = {};
+    for (const c of ['BTC', 'ETH', 'USDC']) {
+      try {
+        data[c] = await trades(c);
+        books[c] = await get(`get_book_summary_by_currency?currency=${c}&kind=option`);
+      } catch (e) { console.log(c, e.message); }
+    }
+    return ['BTC', 'ETH', 'SOL'].map((coin) => {
+      const sources = coin === 'SOL' ? ['USDC'] : [coin, 'USDC'];
+      if (sources.some((c) => !data[c] || !books[c])) return `${coin}: ❔ داده دریافت نشد`;
+      const mine = (x) => x.instrument_name.startsWith(coin + '-') || x.instrument_name.startsWith(coin + '_USDC-');
+      const v = { Pbuy: 0, Psell: 0, Cbuy: 0, Csell: 0 };
+      let usd = 0, putOI = 0, callOI = 0;
+      sources.forEach((c) => {
+        data[c].list.filter(mine).forEach((t) => {
+          v[t.instrument_name.slice(-1) + t.direction] += t.amount;
+          usd += t.amount * t.index_price;
+        });
+        books[c].filter(mine).forEach((b) => {
+          const left = expiry(b.instrument_name) - Date.now();
+          if (left > 0 && left <= 864e5) {
+            if (b.instrument_name.endsWith('-P')) putOI += b.open_interest;
+            else callOI += b.open_interest;
+          }
+        });
+      });
+      const partial = sources.some((c) => !data[c].complete) ? ' (ناقص)' : '';
+      return `${coin}${partial}
+۲۴ ساعت گذشته:
+پوت خرید ${fmt(v.Pbuy)} | پوت فروش ${fmt(v.Psell)}
+کال خرید ${fmt(v.Cbuy)} | کال فروش ${fmt(v.Csell)}
+کل: ${fmt(v.Pbuy + v.Psell + v.Cbuy + v.Csell)} ${coin} (ارزش دارایی پایه $${fmt(usd)})
+سررسید ۲۴ ساعت آینده:
+پوت ${fmt(putOI)} | کال ${fmt(callOI)}`;
+    }).concat('ZEC: ❔ منبع داده اضافه نشده').join('\n\n');
+  }
+
+  if (typeof document !== 'undefined') {
+    const box = document.createElement('pre');
+    box.dir = 'rtl';
+    box.style.cssText = 'margin:8px;padding:8px;border:1px solid #888;border-radius:8px;font:13px sans-serif;white-space:pre-wrap;max-height:35vh;overflow:auto';
+    box.textContent = 'در حال دریافت آمار آپشن...';
+    document.body.prepend(box);
+    box.textContent = await report();
+  } else {
+    const text = await report();
+    console.log(text);
+    if (!process.env.NTFY_TOPIC) throw new Error('NTFY_TOPIC تنظیم نشده');
+    const r = await fetch('https://ntfy.sh/' + process.env.NTFY_TOPIC, {
+      method: 'POST', headers: { Title: 'Options 24h' }, body: text,
+    });
+    if (!r.ok) throw new Error('ntfy ' + r.status);
+  }
+})().catch((e) => { console.error(e); if (typeof process !== 'undefined') process.exitCode = 1; });
