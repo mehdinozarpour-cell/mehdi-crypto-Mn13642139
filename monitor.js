@@ -24,8 +24,8 @@ const url='https://ntfy.sh/'+process.env.TOPIC;
       // اعلان‌های جدا برای خط روند و واگرایی
       for(const g of state[s].signals){
         const k=`sig-${s}-${g.key}`;
-        if(db[k])continue;
-        const r=await fetch(url,{method:'POST',headers:{Title:`${s} signal`,Priority:'high'},body:`${COINS[s]}: ${g.msg}`});
+        if(db[k]||old.includes(k))continue;
+        const r=await fetch(url,{method:'POST',headers:{Title:k',Priority:'high'},body:`${COINS[s]}: ${g.msg}`});
         if(!r.ok)throw new Error('ntfy '+r.status);
         localStorage.setItem(k,1);
         console.log('sent',k);
