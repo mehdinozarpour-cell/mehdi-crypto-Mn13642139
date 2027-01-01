@@ -124,7 +124,49 @@ function signals(d){
   return out;
 }
 
-function check(d,w,f){
+// خط روند و کانال اصلاح‌شده (جایگزین تابع signals قبلی)
+function signals(d){
+  const n=d.length-1,out={lines:[],divs:[],alerts:[]};
+  if(n<6)return out;
+  const R=rsi(d.map(x=>x.close)),w=d.length<40?1:5;
+  const tr=d.slice(-50).map(x=>x.high-x.low),tol=0.25*tr.reduce((a,b)=>a+b,0)/tr.length;
+  for(const [key,sign,name] of [['low',-1,'شکست خط روند صعودی به پایین'],['high',1,'شکست خط روند نزولی به بالا']]){
+    const P=pivots(d,key,sign,w),R2=P.slice(-8);
+    let best=null;
+    for(const a of R2)for(const b of R2){
+      if(b-a<w*2||sign*(d[a][key]-d[b][key])<=0)continue;
+      const slope=(d[b][key]-d[a][key])/(b-a),at=i=>d[a][key]+slope*(i-a);
+      // هیچ کندلی تا دو کندل مانده به آخر نباید خط را رد کرده باشد
+      let ok=true;
+      for(let i=a;i<=n-2;i++)if(sign*(d[i].close-at(i))>tol){ok=false;break}
+      if(!ok)continue;
+      const touches=R2.filter(i=>i>=a&&Math.abs(d[i][key]-at(i))<=tol).length,score=touches*1000+b;
+      if(!best||score>best.score)best={a,b,at,slope,score};
+    }
+    if(best){
+      const {a,b,at,slope}=best,seg=f=>[{time:d[a].time,value:f(a)},{time:d[n].time,value:f(n)}];
+      out.lines.push(seg(at));
+      const broken=i=>sign*(d[i].close-at(i))>tol;
+      if(broken(n)&&broken(n-1))out.alerts.push({key:`trend-${key}-${d[a].time}-${d[b].time}`,msg:name});
+      // کانال: خط موازی، فقط اگر حداقل دو سقف/کف روی آن باشد
+      const other=sign<0?'high':'low';
+      let off=0;
+      for(let i=a;i<=n-2;i++){const x=d[i][other]-at(i);if(-sign*x>-sign*off)off=x}
+      const touch=pivots(d,other,-sign,w).filter(i=>i>=a&&Math.abs(d[i][other]-at(i)-off)<=tol*2);
+      if(touch.length>=2)out.lines.push(seg(i=>at(i)+off));
+    }
+    if(P.length>1){
+      const [a,b]=P.slice(-2);
+      if(sign*(d[b][key]-d[a][key])>0&&sign*(R[b]-R[a])<0&&b-a<=60){
+        out.divs.push({a,b,key,sign});
+        if(n-b<=7)out.alerts.push({key:`div-${key}-${d[b].time}`,msg:sign>0?'واگرایی منفی RSI (هشدار ریزش)':'واگرایی مثبت RSI (احتمال برگشت صعودی)'});
+      }
+    }
+  }
+  return out;
+}
+
+  function check(d,w,f){
   const c=d.map(x=>x.close),n=c.length-1,price=c[n];
   const H=pivots(d,'high',1),L=pivots(d,'low',-1);
   const [h1,h2]=H.slice(-2),[l1,l2]=L.slice(-2);
