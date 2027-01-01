@@ -41,10 +41,18 @@
       const mine = (x) => x.instrument_name.startsWith(coin + '-') || x.instrument_name.startsWith(coin + '_USDC-');
       const v = { Pbuy: 0, Psell: 0, Cbuy: 0, Csell: 0 };
       let usd = 0, putOI = 0, callOI = 0;
+      const strikes = { buy: {}, sell: {} };
+      const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 3)
+        .map(([k, n]) => `$${k} (${+n.toFixed(1)} ${coin})`).join('، ') || 'معامله‌ای نبود';
       sources.forEach((c) => {
         data[c].list.filter(mine).forEach((t) => {
           v[t.instrument_name.slice(-1) + t.direction] += t.amount;
           usd += t.amount * t.index_price;
+          const p = t.instrument_name.split('-');
+          if (p[3] === 'P') {
+            const k = p[2].replace('d', '.');
+            strikes[t.direction][k] = (strikes[t.direction][k] || 0) + t.amount;
+          }
         });
         books[c].filter(mine).forEach((b) => {
           const left = expiry(b.instrument_name) - Date.now();
@@ -60,6 +68,8 @@
 پوت خرید ${fmt(v.Pbuy)} | پوت فروش ${fmt(v.Psell)}
 کال خرید ${fmt(v.Cbuy)} | کال فروش ${fmt(v.Csell)}
 کل: ${fmt(v.Pbuy + v.Psell + v.Cbuy + v.Csell)} ${coin} (ارزش دارایی پایه $${fmt(usd)})
+بیشترین قیمت اعمال پوت خرید: ${top(strikes.buy)}
+بیشترین قیمت اعمال پوت فروش: ${top(strikes.sell)}
 سررسید ۲۴ ساعت آینده:
 پوت ${fmt(putOI)} | کال ${fmt(callOI)}`;
     }).concat('ZEC: ❔ منبع داده اضافه نشده').join('\n\n');
