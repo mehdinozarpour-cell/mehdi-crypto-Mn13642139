@@ -18,6 +18,17 @@ const rl=line(rc,'#4a90d9'),rm=line(rc,'#e08a1e');
 const hist=mc.addHistogramSeries({priceLineVisible:false,lastValueVisible:false}),ml=line(mc,'#4a90d9'),msig=line(mc,'#e08a1e');
 const all=[ch,rc,mc];let syncing=false;
 all.forEach(a=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(!r||syncing)return;syncing=true;all.forEach(b=>{if(b!==a)b.timeScale().setVisibleLogicalRange(r)});syncing=false}));
+// دکمه‌های نمایش/حذف؛ انتخاب در همین مرورگر ذخیره می‌شود
+let off={};try{off=JSON.parse(localStorage.getItem('off'))||{}}catch(e){}
+const toggles=document.createElement('nav');nav.after(toggles);
+const series_=o=>v=>o.applyOptions({visible:v});
+const block=(...els)=>v=>els.forEach(e=>e.style.display=v?'':'none');
+[['EMA50',series_(m50)],['SMA100',series_(m100)],['SMA200',series_(m200)],['RSI',block(rt,rbox)],['MA14 RSI',series_(rm)],['MACD',block(mt,mbox)]].forEach(([name,show])=>{
+  const b=document.createElement('button');
+  const apply=()=>{show(!off[name]);b.className=off[name]?'':'on';b.textContent=(off[name]?'○ ':'✓ ')+name};
+  b.onclick=()=>{off[name]=!off[name];try{localStorage.setItem('off',JSON.stringify(off))}catch(e){}apply()};
+  apply();toggles.append(b);
+});
 function indicators(d){
   const c=d.map(x=>x.close),pts=(a,from=0)=>a.map((v,i)=>v===null||i<from?{time:d[i].time}:{time:d[i].time,value:v});
   m50.setData(pts(ema(c,50),49));m100.setData(pts(sma(c,100)));m200.setData(pts(sma(c,200)));
